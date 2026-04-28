@@ -1,0 +1,46 @@
+# copier.yaml — Copier project configuration
+# https://copier.readthedocs.io/en/stable/configuring/
+#
+# When render.py invokes `copier copy`, it passes the cluster's `variables`
+# block as --data overrides, so interactive prompts are skipped in CI.
+
+_min_copier_version: "9.0.0"
+
+_subdirectory: "."
+
+# ── Questions (used for interactive use / local dev) ─────────────────────────
+
+namespace:
+  type: str
+  help: "Kubernetes namespace to deploy into"
+  default: "default"
+
+chart_name:
+  type: str
+  help: "Helm chart name"
+  default: "my-app"
+
+chart_version:
+  type: str
+  help: "Helm chart version (semver)"
+  default: "1.0.0"
+
+repo_url:
+  type: str
+  help: "Helm repository URL"
+  default: "https://charts.example.com"
+
+gateway_name:
+  type: str
+  help: "Gateway API Gateway resource name"
+  default: "main-gateway"
+
+backend_service:
+  type: str
+  help: "Backend Kubernetes Service name"
+  default: "my-app"
+
+backend_port:
+  type: int
+  help: "Backend Service port"
+  default: 8080

@@ -1,0 +1,174 @@
+name: Fleet Sync Orchestrator
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'inventory/clusters.yaml'
+      - 'templates/**'
+      - 'secrets/**'
+      - 'scripts/render.py'
+  workflow_dispatch:
+    inputs:
+      cluster:
+        description: 'Specific cluster name to process (leave blank for all)'
+        required: false
+        default: ''
+      dry_run:
+        description: 'Dry-run mode (no pushes)'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: fleet-sync-${{ github.ref }}
+  cancel-in-progress: false  # Never cancel a deploy in-progress
+
+jobs:
+  # ── Job 1: Parse inventory and build the cluster matrix ─────────────────────
+  matrix:
+    name: Build cluster matrix
+    runs-on: ubuntu-latest
+    outputs:
+      clusters: ${{ steps.parse.outputs.clusters }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Parse clusters.yaml → matrix
+        id: parse
+        run: |
+          # Build a JSON array of cluster names for the matrix strategy
+          CLUSTERS=$(python3 - <<'EOF'
+          import json, yaml, sys
+          with open("inventory/clusters.yaml") as f:
+              data = yaml.safe_load(f)
+          cluster_names = [c["name"] for c in data.get("clusters", [])]
+          # If a specific cluster was requested via workflow_dispatch, filter
+          requested = "${{ github.event.inputs.cluster }}".strip()
+          if requested:
+              cluster_names = [n for n in cluster_names if n == requested]
+          print(json.dumps(cluster_names))
+          EOF
+          )
+          echo "clusters=${CLUSTERS}" >> "$GITHUB_OUTPUT"
+          echo "Matrix: ${CLUSTERS}"
+
+  # ── Job 2: Render + distribute — one job per cluster ─────────────────────────
+  render-and-deploy:
+    name: "Render · ${{ matrix.cluster }}"
+    needs: matrix
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false          # process all clusters even if one fails
+      matrix:
+        cluster: ${{ fromJson(needs.matrix.outputs.clusters) }}
+
+    permissions:
+      contents: write           # required for git push to deploy/* branches
+      packages: write           # required for ghcr.io OCI push
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git identity
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      # ── Tool installation ─────────────────────────────────────────────────
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python dependencies
+        run: pip install pyyaml copier
+
+      - name: Install ytt (Carvel)
+        run: |
+          curl -fsSL https://carvel.dev/install.sh | bash
+          echo "$HOME/.carvel/bin" >> "$GITHUB_PATH"
+
+      - name: Install Flux CLI
+        run: |
+          curl -fsSL https://fluxcd.io/install.sh | sudo bash
+
+      - name: Install SOPS
+        run: |
+          SOPS_VERSION="3.9.0"
+          curl -fsSL "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.linux.amd64" \
+            -o /usr/local/bin/sops
+          chmod +x /usr/local/bin/sops
+
+      - name: Install age
+        run: sudo apt-get install -y age
+
+      # ── Secrets decryption ────────────────────────────────────────────────
+      # The Age private keys are stored as GitHub Actions secrets.
+      # SOPS_AGE_KEY accepts a multi-key string; we concatenate both so a
+      # single runner can decrypt dev OR prod secrets in the same job.
+      - name: Configure SOPS Age keys
+        env:
+          SOPS_AGE_KEY_DEV:  ${{ secrets.SOPS_AGE_KEY_DEV }}
+          SOPS_AGE_KEY_PROD: ${{ secrets.SOPS_AGE_KEY_PROD }}
+        run: |
+          mkdir -p "$HOME/.config/sops/age"
+          # Concatenate both keys; SOPS will try each until one works
+          printf '%s\n%s\n' "$SOPS_AGE_KEY_DEV" "$SOPS_AGE_KEY_PROD" \
+            > "$HOME/.config/sops/age/keys.txt"
+          echo "SOPS_AGE_KEY_FILE=$HOME/.config/sops/age/keys.txt" >> "$GITHUB_ENV"
+
+      # ── Log in to GHCR (for OCI artifact push) ───────────────────────────
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # ── Render & distribute ───────────────────────────────────────────────
+      - name: Render and distribute · ${{ matrix.cluster }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          DRY_FLAG=""
+          [[ "${{ github.event.inputs.dry_run }}" == "true" ]] && DRY_FLAG="--dry-run"
+
+          python3 scripts/render.py \
+            --cluster "${{ matrix.cluster }}" \
+            --verbose \
+            $DRY_FLAG
+
+      # ── Summary ───────────────────────────────────────────────────────────
+      - name: Job summary
+        if: always()
+        run: |
+          echo "## Fleet Sync — ${{ matrix.cluster }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Field | Value |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Cluster | \`${{ matrix.cluster }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Commit  | \`${{ github.sha }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Dry-run | \`${{ github.event.inputs.dry_run }}\` |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Status  | ${{ job.status }} |" >> "$GITHUB_STEP_SUMMARY"
+
+  # ── Job 3: Notify on failure ─────────────────────────────────────────────────
+  notify-failure:
+    name: Notify on failure
+    needs: render-and-deploy
+    if: failure()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Annotate failure
+        run: |
+          echo "::error::Fleet sync failed for one or more clusters. Check the matrix job logs above."

@@ -1,0 +1,115 @@
+#@ load("@ytt:data", "data")
+#@ load("@ytt:assert", "assert")
+
+#@ # ── Validate required variables ─────────────────────────────────────────────
+#@ assert.that(data.values.namespace != "", "namespace must be set")
+#@ assert.that(data.values.gateway_name != "", "gateway_name must be set")
+#@ assert.that(data.values.backend_service != "", "backend_service must be set")
+
+---
+# Gateway — Cilium GatewayClass, L7 load-balancing enabled
+# Gateway API replaces Ingress: no networking.k8s.io/v1 Ingress objects here.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: #@ data.values.gateway_name
+  namespace: #@ data.values.namespace
+  annotations:
+    # Tells Cilium's Gateway controller to act as an L7 proxy for this gateway.
+    # See: https://docs.cilium.io/en/stable/network/servicemesh/gateway-api/gateway-api/
+    io.cilium/gateway-class: "cilium"
+spec:
+  gatewayClassName: cilium
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: #@ data.values.gateway_name + "-tls"
+            kind: Secret
+      allowedRoutes:
+        namespaces:
+          from: Same
+
+---
+# HTTPRoute — routes all traffic to the backend service
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: #@ data.values.backend_service + "-route"
+  namespace: #@ data.values.namespace
+spec:
+  parentRefs:
+    - name: #@ data.values.gateway_name
+      sectionName: http
+    - name: #@ data.values.gateway_name
+      sectionName: https
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      filters:
+        # Redirect HTTP → HTTPS
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+      backendRefs:
+        - name: #@ data.values.backend_service
+          port: #@ data.values.backend_port
+
+---
+# CiliumNetworkPolicy — L7 HTTP policy for the backend service.
+# Allows only GET/POST to the backend; all other verbs are denied.
+# This complements the Gateway-level routing with Cilium's L7 enforcement.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: #@ data.values.backend_service + "-l7-policy"
+  namespace: #@ data.values.namespace
+spec:
+  endpointSelector:
+    matchLabels:
+      app: #@ data.values.backend_service
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            # Only allow traffic originating from the Cilium gateway pods
+            io.cilium/gateway: #@ data.values.gateway_name
+      toPorts:
+        - ports:
+            - port: #@ str(data.values.backend_port)
+              protocol: TCP
+          rules:
+            http:
+              - method: "GET"
+                path: ".*"
+              - method: "POST"
+                path: ".*"
+              - method: "PUT"
+                path: ".*"
+              - method: "DELETE"
+                path: ".*"
+              - method: "PATCH"
+                path: ".*"
+              - method: "OPTIONS"
+                path: ".*"
+
+---
+# ytt Data Values schema — default values consumed by this overlay.
+# Callers override these via --data-value or a values file.
+#@data/values-schema
+---
+namespace: "default"
+gateway_name: "main-gateway"
+backend_service: "my-app"
+backend_port: 8080

@@ -1,0 +1,55 @@
+# clusters.yaml — Fleet Inventory
+# Source of truth for all managed Kubernetes clusters.
+#
+# Schema per cluster:
+#   name:        Unique cluster identifier (used as branch/tag name)
+#   environment: dev | staging | prod
+#   target:      git | oci  — deployment method
+#   engine:      copier | ytt  — templating engine
+#   oci_registry: (optional) Override OCI registry for this cluster.
+#                 Defaults to ghcr.io/<GITHUB_REPOSITORY>/manifests
+#   variables:   Arbitrary key/value map passed to the engine
+
+clusters:
+
+  # ── Dev cluster ── rendered via Copier, pushed to a deploy/ git branch
+  - name: dev-edge-cluster
+    environment: dev
+    target: git
+    engine: copier
+    variables:
+      namespace: edge-dev
+      chart_name: my-app
+      chart_version: "1.2.3"
+      repo_url: "https://charts.example.com"
+      gateway_name: dev-gateway
+      backend_service: my-app
+      backend_port: 8080
+
+  # ── Prod cluster ── rendered via ytt, packaged as a Flux OCI artifact
+  - name: prod-edge-cluster
+    environment: prod
+    target: oci
+    engine: ytt
+    # Override: push to a dedicated registry namespace for production
+    oci_registry: "ghcr.io/sdelrio/homelab-k8s-tpl/manifests"
+    variables:
+      namespace: edge-prod
+      chart_name: my-app
+      chart_version: "2.0.0"
+      repo_url: "https://charts.example.com"
+      gateway_name: prod-gateway
+      backend_service: my-app
+      backend_port: 8080
+
+  # ── Example: cluster pointing to a private registry ──────────────────
+  # - name: remote-site-42
+  #   environment: prod
+  #   target: oci
+  #   engine: ytt
+  #   oci_registry: "registry.example.com/gitops/manifests"
+  #   variables:
+  #     namespace: site-42
+  #     gateway_name: site-42-gw
+  #     backend_service: edge-api
+  #     backend_port: 9090
