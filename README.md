@@ -4,7 +4,14 @@
 
 [![Fleet Sync](https://github.com/sdelrio/homelab-k8s-tpl/actions/workflows/fleet-sync.yml/badge.svg)](https://github.com/sdelrio/homelab-k8s-tpl/actions/workflows/fleet-sync.yml)
 
+> [!TIP]
+> **First thing to run locally** — after cloning, run this single command to generate your Age key pairs and auto-patch `.sops.yaml`:
+> ```bash
+> make setup
+> ```
+
 ---
+
 
 ## Architecture
 
@@ -55,9 +62,18 @@
 | SOPS | ≥ 3.9 | `brew install sops` |
 | age / age-keygen | ≥ 1.1 | `brew install age` |
 
+> [!TIP]
+> **Use mise for automatic tool management** — This repository includes a `mise.toml` file. If you have [mise](https://mise.jdx.dev) installed, simply run `mise install` to get all the required tools with the correct versions.
+
 ---
 
 ## Quick Start
+
+> [!TIP]
+> **First thing to run locally** — after cloning, this single command generates your Age key pairs and patches `.sops.yaml` automatically:
+> ```bash
+> make setup
+> ```
 
 ### 1 · Clone and generate secrets keys
 

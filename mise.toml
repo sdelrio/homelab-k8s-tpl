@@ -1,0 +1,13 @@
+[tools]
+python = "3.11"
+age = "latest"
+sops = "latest"
+ytt = "latest"
+flux2 = "latest"
+copier = "latest"
+helm = "latest"
+kubectl = "latest"
+task = "latest"
+
+[env]
+_.python.venv = ".venv"

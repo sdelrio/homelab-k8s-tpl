@@ -33,6 +33,10 @@ setup-dry: ## Dry-run keygen (shows what would happen, no files written)
 	@chmod +x scripts/keygen.sh
 	@./scripts/keygen.sh --dry-run
 
+.PHONY: activate
+activate: ## Show command to activate mise in the current shell
+	@echo 'eval "$$(mise activate $$(basename $$SHELL))"'
+
 ##@ Rendering
 
 .PHONY: render
@@ -109,9 +113,19 @@ lint: lint-ytt lint-py ## Run all linters
 
 ##@ Utilities
 
+.PHONY: matrix
+matrix: ## Test cluster matrix extraction via ytt (simulate workflow output)
+	@ytt --data-values-file $(INVENTORY) \
+	    --data-value requested="$(CLUSTER)" \
+	    -f templates/ytt/extract-clusters.ytt.yaml \
+	    --output json
+
 .PHONY: list-clusters
 list-clusters: ## List all clusters defined in inventory/clusters.yaml
-	$(PYTHON) -c "import yaml; [print(f\"  {c['name']:30} engine={c['engine']:8} target={c['target']}\") for c in yaml.safe_load(open('$(INVENTORY)'))['clusters']]"
+	@ytt --data-values-file $(INVENTORY) \
+	    --data-value requested="" \
+	    -f templates/ytt/extract-clusters.ytt.yaml \
+	    --output yaml
 
 .PHONY: clean
 clean: ## Remove local render output (leaves keys/ and secrets/ intact)

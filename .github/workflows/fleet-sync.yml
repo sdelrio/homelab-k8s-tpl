@@ -37,22 +37,20 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Install tools (mise)
+        uses: jdx/mise-action@v2
+        with:
+          install: true
+          cache: true
+
       - name: Parse clusters.yaml → matrix
         id: parse
         run: |
-          # Build a JSON array of cluster names for the matrix strategy
-          CLUSTERS=$(python3 - <<'EOF'
-          import json, yaml, sys
-          with open("inventory/clusters.yaml") as f:
-              data = yaml.safe_load(f)
-          cluster_names = [c["name"] for c in data.get("clusters", [])]
-          # If a specific cluster was requested via workflow_dispatch, filter
-          requested = "${{ github.event.inputs.cluster }}".strip()
-          if requested:
-              cluster_names = [n for n in cluster_names if n == requested]
-          print(json.dumps(cluster_names))
-          EOF
-          )
+          # Use ytt to extract cluster names as a JSON array
+          CLUSTERS=$(ytt --data-values-file inventory/clusters.yaml \
+                         --data-value requested="${{ github.event.inputs.cluster }}" \
+                         -f templates/ytt/extract-clusters.ytt.yaml \
+                         --output json)
           echo "clusters=${CLUSTERS}" >> "$GITHUB_OUTPUT"
           echo "Matrix: ${CLUSTERS}"
 
@@ -82,34 +80,14 @@ jobs:
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      # ── Tool installation ─────────────────────────────────────────────────
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - name: Install tools (mise)
+        uses: jdx/mise-action@v2
         with:
-          python-version: '3.11'
-          cache: 'pip'
+          install: true
+          cache: true
 
       - name: Install Python dependencies
         run: pip install pyyaml copier
-
-      - name: Install ytt (Carvel)
-        run: |
-          curl -fsSL https://carvel.dev/install.sh | bash
-          echo "$HOME/.carvel/bin" >> "$GITHUB_PATH"
-
-      - name: Install Flux CLI
-        run: |
-          curl -fsSL https://fluxcd.io/install.sh | sudo bash
-
-      - name: Install SOPS
-        run: |
-          SOPS_VERSION="3.9.0"
-          curl -fsSL "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.linux.amd64" \
-            -o /usr/local/bin/sops
-          chmod +x /usr/local/bin/sops
-
-      - name: Install age
-        run: sudo apt-get install -y age
 
       # ── Secrets decryption ────────────────────────────────────────────────
       # The Age private keys are stored as GitHub Actions secrets.
