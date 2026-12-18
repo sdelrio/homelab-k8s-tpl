@@ -1,5 +1,5 @@
 [tools]
-python = "3.11"
+python = "3.15.3"
 age = "latest"
 sops = "latest"
 ytt = "latest"
